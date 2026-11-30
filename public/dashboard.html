@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Proxy Scraper Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --text: #e6e8eb; --muted: #8b93a1;
+    --accent: #4f8cff; --good: #2ecc71; --bad: #e74c3c; --border: #262b36;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 20px 28px; border-bottom: 1px solid var(--border); }
+  h1 { margin: 0; font-size: 20px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; padding: 20px 28px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .card .value { font-size: 28px; font-weight: 700; margin-top: 6px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 28px 20px; }
+  .chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 28px 20px; }
+  select, input { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; }
+  table { width: calc(100% - 56px); margin: 0 28px 28px; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .ok { color: var(--good); } .no { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Proxy Scraper Dashboard</h1>
+  <div class="sub">Auto-refreshes every 5s · localhost:3000</div>
+</header>
+
+<div class="grid" id="summaryGrid"></div>
+
+<div class="charts">
+  <div class="chart-box"><canvas id="candidatesChart"></canvas></div>
+  <div class="chart-box"><canvas id="workingChart"></canvas></div>
+</div>
+
+<div class="filters">
+  <select id="fCountry"><option value="">Country: any</option><option value="DE">DE</option></select>
+  <select id="fProtocol">
+    <option value="">Protocol: any</option>
+    <option>HTTP</option><option>HTTPS</option><option>SOCKS4</option><option>SOCKS5</option>
+  </select>
+  <select id="fType">
+    <option value="">Type: any</option>
+    <option>datacenter</option><option>residential</option><option>mobile</option><option>unknown</option>
+  </select>
+  <select id="fAnon">
+    <option value="">Anonymity: any</option>
+    <option>elite</option><option>anonymous</option><option>transparent</option><option>unknown</option>
+  </select>
+  <select id="fWorking">
+    <option value="">Working: any</option><option value="1">Working only</option><option value="0">Dead only</option>
+  </select>
+  <input id="fLatency" type="number" placeholder="Max latency (ms)" />
+  <input id="fFresh" type="number" placeholder="Fresh within (minutes)" />
+</div>
+
+<table>
+  <thead><tr>
+    <th>IP</th><th>Port</th><th>Protocol</th><th>Country</th><th>Type</th><th>Anonymity</th>
+    <th>Latency</th><th>Rotating</th><th>Working</th>
+  </tr></thead>
+  <tbody id="proxyRows"></tbody>
+</table>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function card(label, value) {
+  return `<div class="card"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+}
+
+async function loadSummary() {
+  const s = await fetch('/api/summary').then(r => r.json());
+  $('summaryGrid').innerHTML = [
+    card('Total candidates', s.totalCandidates),
+    card('Unique', s.unique),
+    card('Working', s.working),
+    card('Germany', s.germany),
+    card('HTTP', s.http),
+    card('HTTPS', s.https),
+    card('SOCKS4', s.socks4),
+    card('SOCKS5', s.socks5),
+    card('Mobile', s.mobile),
+    card('Residential', s.residential),
+    card('Rotating', s.rotating),
+  ].join('');
+  return s;
+}
+
+let candChart, workChart;
+async function loadHistory() {
+  const hist = await fetch('/api/history').then(r => r.json());
+  const labels = hist.map(h => new Date(h.ts).toLocaleTimeString());
+  const candidates = hist.map(h => h.candidates);
+  const unique = hist.map(h => h.unique_count);
+  const working = hist.map(h => h.working);
+  const workingDe = hist.map(h => h.working_de);
+
+  if (!candChart) {
+    candChart = new Chart($('candidatesChart'), {
+      type: 'line',
+      data: { labels, datasets: [
+        { label: 'Candidates', data: candidates, borderColor: '#4f8cff', tension: 0.3 },
+        { label: 'Unique', data: unique, borderColor: '#8b93a1', tension: 0.3 },
+      ]},
+      options: { plugins: { title: { display: true, text: 'Candidates over time', color: '#e6e8eb' }, legend: { labels: { color: '#e6e8eb' } } },
+        scales: { x: { ticks: { color: '#8b93a1' } }, y: { ticks: { color: '#8b93a1' } } } }
+    });
+    workChart = new Chart($('workingChart'), {
+      type: 'line',
+      data: { labels, datasets: [
+        { label: 'Working', data: working, borderColor: '#2ecc71', tension: 0.3 },
+        { label: 'Germany working', data: workingDe, borderColor: '#f1c40f', tension: 0.3 },
+      ]},
+      options: { plugins: { title: { display: true, text: 'Working / Germany working over time', color: '#e6e8eb' }, legend: { labels: { color: '#e6e8eb' } } },
+        scales: { x: { ticks: { color: '#8b93a1' } }, y: { ticks: { color: '#8b93a1' } } } }
+    });
+  } else {
+    candChart.data.labels = labels; candChart.data.datasets[0].data = candidates; candChart.data.datasets[1].data = unique; candChart.update();
+    workChart.data.labels = labels; workChart.data.datasets[0].data = working; workChart.data.datasets[1].data = workingDe; workChart.update();
+  }
+}
+
+async function loadTable() {
+  const params = new URLSearchParams();
+  if ($('fCountry').value) params.set('country', $('fCountry').value);
+  if ($('fProtocol').value) params.set('protocol', $('fProtocol').value);
+  if ($('fType').value) params.set('type', $('fType').value);
+  if ($('fAnon').value) params.set('anonymity', $('fAnon').value);
+  if ($('fWorking').value) params.set('working', $('fWorking').value);
+  if ($('fLatency').value) params.set('maxLatency', $('fLatency').value);
+  if ($('fFresh').value) params.set('freshMinutes', $('fFresh').value);
+
+  const rows = await fetch('/api/proxies?' + params.toString()).then(r => r.json());
+  $('proxyRows').innerHTML = rows.slice(0, 200).map(p => `
+    <tr>
+      <td>${p.ip}</td><td>${p.port}</td><td>${p.protocol}</td><td>${p.country || '—'}</td>
+      <td>${p.type}</td><td>${p.anonymity}</td><td>${p.responseTime ?? '—'}</td>
+      <td>${p.rotationDetected ? 'yes' : 'no'}</td>
+      <td class="${p.working ? 'ok' : 'no'}">${p.working ? 'yes' : 'no'}</td>
+    </tr>
+  `).join('');
+}
+
+document.querySelectorAll('.filters select, .filters input').forEach(el => el.addEventListener('change', loadTable));
+
+async function refresh() {
+  await loadSummary();
+  await loadHistory();
+  await loadTable();
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
